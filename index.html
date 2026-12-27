@@ -2166,7 +2166,15 @@ Return ONLY valid JSON with these exact keys:
       }
 
       try {
-        const apiKey = "";
+        let apiKey = localStorage.getItem('gemini_vision_api_key');
+if (!apiKey) {
+  apiKey = prompt('Paste your free Gemini API key (saved only in this browser):');
+  if (!apiKey || !apiKey.trim()) {
+    throw new Error('No Gemini API key provided');
+  }
+  apiKey = apiKey.trim();
+  localStorage.setItem('gemini_vision_api_key', apiKey);
+}
         const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3-flash-preview:generateContent?key=${apiKey}`;
         const payload = {
           contents: [{ role: 'user', parts }],
