@@ -116,6 +116,9 @@
       scrollbar-width: none;
     }
   </style>
+
+  <!-- PIECE A: Google Identity Services (Drive Sign-In) -->
+  <script src="https://accounts.google.com/gsi/client" async defer></script>
 </head>
 <body class="bg-term-bg text-term-text min-h-screen flex flex-col pb-16 md:pb-6">
 
@@ -186,6 +189,26 @@
 
   <!-- MAIN CONTENT CONTAINER -->
   <main class="flex-1 w-full max-w-[1600px] mx-auto px-3 md:px-4 pt-3 md:pt-4 space-y-4">
+
+    <!-- PIECE B: MULTI-ACCOUNT SWITCHER & GOOGLE DRIVE CONTROLS BAR -->
+    <div id="journalControlsBar" class="flex flex-wrap items-center gap-2 p-2 bg-[#11161c] border border-[#222b36] rounded-[2px] text-xs font-mono-num">
+      <span class="text-[#ff9900] font-bold">ACCOUNT:</span>
+      <select id="accountSelector" onchange="switchJournal(this.value)"
+        class="bg-[#0b0e11] text-white border border-[#303b49] rounded-[2px] px-2 py-1"></select>
+      <button onclick="addNewJournal()"
+        class="px-2.5 py-1 bg-[#222b36] text-[#ff9900] rounded-[2px] hover:bg-[#2d3846] font-bold">+ NEW ACCOUNT</button>
+
+      <div class="flex-1"></div>
+
+      <button onclick="syncToGoogleDrive()" id="driveSaveBtn"
+        class="px-2.5 py-1 bg-[#1a73e8] text-white rounded-[2px] hover:opacity-90 font-bold">☁️ SAVE TO DRIVE</button>
+      <button onclick="loadFromGoogleDrive()"
+        class="px-2.5 py-1 bg-[#0f9d58] text-white rounded-[2px] hover:opacity-90 font-bold">⬇ LOAD FROM DRIVE</button>
+      <button onclick="deleteCurrentJournal()"
+        class="px-2.5 py-1 bg-amber-600 text-white rounded-[2px] hover:bg-amber-700 font-bold">🗑 CLEAR THIS ACCOUNT</button>
+      <button onclick="deleteAllJournals()"
+        class="px-2.5 py-1 bg-red-600 text-white rounded-[2px] hover:bg-red-700 font-bold">💣 DELETE ALL</button>
+    </div>
 
     <!-- ========================================================== -->
     <!-- TAB 1: DASHBOARD (ANALYTICS & AI INSIGHTS)                 -->
@@ -855,7 +878,7 @@
   <!-- TOAST NOTIFICATION -->
   <div id="toastContainer" class="fixed top-16 right-3 z-[80] space-y-2 pointer-events-none"></div>
 
-  <!-- APPLICATION SCRIPT (FIREBASE + STATE + AI VISION + CHARTS) -->
+  <!-- APPLICATION SCRIPT (MULTI-ACCOUNT + GOOGLE DRIVE + FIREBASE + AI VISION + CHARTS) -->
   <script type="module">
     import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
     import { getAuth, signInAnonymously, signInWithCustomToken } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
@@ -1072,7 +1095,7 @@
         subscribeFirestore();
       } catch (err) {
         state.cloudEnabled = false;
-        badge.textContent = 'SESSION MODE';
+        badge.textContent = 'LOCAL / DRIVE';
         badge.className = 'text-[10px] px-1.5 py-0.5 border border-term-amber/50 bg-term-amberDim/30 text-term-amber';
         renderAll();
       }
@@ -1128,7 +1151,7 @@
       );
     }
 
-    // CRUD Helpers
+    // CRUD Helpers (synced with Multi-Account Store)
     async function persistTrade(trade) {
       if (!trade.id) trade.id = 'tr_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
       if (state.cloudEnabled && state.userId) {
@@ -1137,6 +1160,11 @@
         const idx = state.trades.findIndex(t => t.id === trade.id);
         if (idx >= 0) state.trades[idx] = trade;
         else state.trades.push(trade);
+        if (journalStore.activeAccount !== '__ALL__') {
+          journalStore.accounts[journalStore.activeAccount] = state.trades;
+          persistStore();
+        }
+        refreshAccountDropdown();
         renderAll();
       }
     }
@@ -1146,6 +1174,16 @@
         await deleteDoc(doc(state.db, 'artifacts', state.appId, 'users', state.userId, 'trades', tradeId));
       } else {
         state.trades = state.trades.filter(t => t.id !== tradeId);
+        if (journalStore.activeAccount !== '__ALL__') {
+          journalStore.accounts[journalStore.activeAccount] = state.trades;
+          persistStore();
+        } else {
+          Object.keys(journalStore.accounts).forEach((acc) => {
+            journalStore.accounts[acc] = (journalStore.accounts[acc] || []).filter(t => t.id !== tradeId);
+          });
+          persistStore();
+        }
+        refreshAccountDropdown();
         renderAll();
       }
     }
@@ -1159,6 +1197,7 @@
         await setDoc(doc(state.db, 'artifacts', state.appId, 'users', state.userId, 'setups', obj.id), obj);
       } else {
         state.setups.push(obj);
+        persistStore();
         renderAll();
       }
     }
@@ -1168,6 +1207,7 @@
         await deleteDoc(doc(state.db, 'artifacts', state.appId, 'users', state.userId, 'setups', setupId));
       } else {
         state.setups = state.setups.filter(s => s.id !== setupId);
+        persistStore();
         renderAll();
       }
     }
@@ -1180,6 +1220,7 @@
         const idx = state.playbook.findIndex(p => p.id === play.id);
         if (idx >= 0) state.playbook[idx] = play;
         else state.playbook.push(play);
+        persistStore();
         renderAll();
       }
       // Auto-sync Play name into editable Setup dropdown
@@ -1191,6 +1232,7 @@
         await deleteDoc(doc(state.db, 'artifacts', state.appId, 'users', state.userId, 'playbook', playId));
       } else {
         state.playbook = state.playbook.filter(p => p.id !== playId);
+        persistStore();
         renderAll();
       }
     }
@@ -1199,6 +1241,7 @@
       if (state.cloudEnabled && state.userId) {
         await setDoc(doc(state.db, 'artifacts', state.appId, 'users', state.userId, 'settings', 'general'), state.settings);
       }
+      persistStore();
       updateBeBufferUI();
       renderAll();
     }
@@ -2373,8 +2416,227 @@ Return ONLY valid JSON with these exact keys:
       renderPlaybook();
     }
 
+    // =========================================================================
+    // PIECE C: MULTI-ACCOUNT JOURNALS & GOOGLE DRIVE SYNC
+    // =========================================================================
+    const DRIVE_CLIENT_ID = '429199075759-7g7htmasrnkge15earvgu9b14i1gf7vn.apps.googleusercontent.com';
+    const DRIVE_FILE_NAME = 'xauusd_multi_journal.json';
+    const DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.file';
+    const STORAGE_KEY = 'xauusd_multi_journals_v1';
+
+    let driveAccessToken = null;
+    let driveFileId = localStorage.getItem('drive_journal_file_id') || null;
+
+    // Multi-account state: stores separate trade lists per account + setups/playbook/settings
+    let journalStore = JSON.parse(localStorage.getItem(STORAGE_KEY)) || {
+      activeAccount: 'Account 1',
+      accounts: {
+        'Account 1': [],
+        'Account 2': []
+      },
+      setups: [],
+      playbook: [],
+      settings: { beMin: -2, beMax: 2 }
+    };
+
+    function persistStore() {
+      journalStore.setups = state.setups;
+      journalStore.playbook = state.playbook;
+      journalStore.settings = state.settings;
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(journalStore));
+    }
+
+    function refreshAccountDropdown() {
+      const sel = document.getElementById('accountSelector');
+      if (!sel) return;
+      sel.innerHTML = '';
+
+      // Add "All Accounts Combined" option
+      const allOpt = document.createElement('option');
+      allOpt.value = '__ALL__';
+      allOpt.textContent = '📊 ALL ACCOUNTS (Combined)';
+      if (journalStore.activeAccount === '__ALL__') allOpt.selected = true;
+      sel.appendChild(allOpt);
+
+      // Add each individual account
+      Object.keys(journalStore.accounts).forEach((name) => {
+        const opt = document.createElement('option');
+        opt.value = name;
+        opt.textContent = `${name} (${(journalStore.accounts[name] || []).length} trades)`;
+        if (journalStore.activeAccount === name) opt.selected = true;
+        sel.appendChild(opt);
+      });
+    }
+
+    function getActiveTrades() {
+      if (journalStore.activeAccount === '__ALL__') {
+        return Object.entries(journalStore.accounts).flatMap(([acc, list]) =>
+          (list || []).map((t) => ({ ...t, _account: acc }))
+        );
+      }
+      return journalStore.accounts[journalStore.activeAccount] || [];
+    }
+
+    window.switchJournal = function(accountName) {
+      if (journalStore.activeAccount !== '__ALL__') {
+        journalStore.accounts[journalStore.activeAccount] = state.trades;
+      }
+      journalStore.activeAccount = accountName;
+      state.trades = getActiveTrades();
+      persistStore();
+      refreshAccountDropdown();
+      if (!document.getElementById('editingTradeId').value) {
+        document.getElementById('formTradeNum').value = nextTradeNumber();
+      }
+      renderAll();
+    };
+
+    window.addNewJournal = function() {
+      const name = prompt('Name for the new account/journal (e.g., "FundingPips 50K" or "Live Account"):');
+      if (!name || !name.trim()) return;
+      const clean = name.trim();
+      if (journalStore.accounts[clean]) {
+        alert('An account with that name already exists.');
+        return;
+      }
+      journalStore.accounts[clean] = [];
+      window.switchJournal(clean);
+      showToast(`ACCOUNT "${clean}" CREATED`, 'amber');
+    };
+
+    window.deleteCurrentJournal = function() {
+      if (journalStore.activeAccount === '__ALL__') {
+        alert('Pick a specific account first (not "All Accounts") to clear it.');
+        return;
+      }
+      const name = journalStore.activeAccount;
+      if (!confirm(`Clear all trades inside "${name}"?`)) return;
+      journalStore.accounts[name] = [];
+      state.trades = [];
+      persistStore();
+      refreshAccountDropdown();
+      renderAll();
+      showToast(`CLEARED "${name}"`, 'red');
+    };
+
+    window.deleteAllJournals = function() {
+      if (!confirm('DELETE ALL trades across ALL accounts in this browser?')) return;
+      if (!confirm('Last check: are you sure? This wipes local data until you reload from Drive or CSV.')) return;
+      Object.keys(journalStore.accounts).forEach((k) => (journalStore.accounts[k] = []));
+      state.trades = [];
+      localStorage.removeItem(STORAGE_KEY);
+      persistStore();
+      refreshAccountDropdown();
+      renderAll();
+      showToast('ALL JOURNALS DELETED', 'red');
+    };
+
+    // --- GOOGLE DRIVE AUTH ---
+    function withDriveToken(callback) {
+      if (driveAccessToken) return callback();
+      const tokenClient = google.accounts.oauth2.initTokenClient({
+        client_id: DRIVE_CLIENT_ID,
+        scope: DRIVE_SCOPE,
+        callback: (resp) => {
+          if (resp.error) {
+            alert('Google sign-in failed: ' + resp.error);
+            return;
+          }
+          driveAccessToken = resp.access_token;
+          callback();
+        }
+      });
+      tokenClient.requestAccessToken({ prompt: 'consent' });
+    }
+
+    async function findDriveFile() {
+      const q = encodeURIComponent(`name='${DRIVE_FILE_NAME}' and trashed=false`);
+      const res = await fetch(`https://www.googleapis.com/drive/v3/files?q=${q}&fields=files(id,name)`, {
+        headers: { Authorization: `Bearer ${driveAccessToken}` }
+      });
+      const data = await res.json();
+      return data.files && data.files.length > 0 ? data.files[0].id : null;
+    }
+
+    window.syncToGoogleDrive = function() {
+      if (journalStore.activeAccount !== '__ALL__') {
+        journalStore.accounts[journalStore.activeAccount] = state.trades;
+      }
+      persistStore();
+
+      withDriveToken(async () => {
+        const btn = document.getElementById('driveSaveBtn');
+        btn.textContent = '⏳ SAVING...';
+        try {
+          const body = JSON.stringify(journalStore, null, 2);
+          if (!driveFileId) driveFileId = await findDriveFile();
+
+          if (driveFileId) {
+            await fetch(`https://www.googleapis.com/upload/drive/v3/files/${driveFileId}?uploadType=media`, {
+              method: 'PATCH',
+              headers: {
+                Authorization: `Bearer ${driveAccessToken}`,
+                'Content-Type': 'application/json'
+              },
+              body
+            });
+          } else {
+            const form = new FormData();
+            form.append('metadata', new Blob([JSON.stringify({ name: DRIVE_FILE_NAME, mimeType: 'application/json' })], { type: 'application/json' }));
+            form.append('file', new Blob([body], { type: 'application/json' }));
+            const res = await fetch('https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id', {
+              method: 'POST',
+              headers: { Authorization: `Bearer ${driveAccessToken}` },
+              body: form
+            });
+            const created = await res.json();
+            driveFileId = created.id;
+          }
+          localStorage.setItem('drive_journal_file_id', driveFileId);
+          btn.textContent = '✅ SAVED!';
+          showToast('SAVED TO GOOGLE DRIVE', 'green');
+          setTimeout(() => (btn.textContent = '☁️ SAVE TO DRIVE'), 2500);
+        } catch (e) {
+          alert('Drive save error: ' + e.message);
+          btn.textContent = '☁️ SAVE TO DRIVE';
+        }
+      });
+    };
+
+    window.loadFromGoogleDrive = function() {
+      withDriveToken(async () => {
+        try {
+          if (!driveFileId) driveFileId = await findDriveFile();
+          if (!driveFileId) {
+            alert('No saved journal file found in your Google Drive yet. Click SAVE TO DRIVE first.');
+            return;
+          }
+          const res = await fetch(`https://www.googleapis.com/drive/v3/files/${driveFileId}?alt=media`, {
+            headers: { Authorization: `Bearer ${driveAccessToken}` }
+          });
+          const loaded = await res.json();
+          journalStore = loaded;
+          if (!journalStore.accounts) journalStore.accounts = { 'Account 1': [], 'Account 2': [] };
+          state.setups = journalStore.setups || [];
+          state.playbook = journalStore.playbook || [];
+          state.settings = journalStore.settings || { beMin: -2, beMax: 2 };
+          updateBeBufferUI();
+          persistStore();
+          window.switchJournal(journalStore.activeAccount || Object.keys(journalStore.accounts)[0]);
+          showToast('LOADED ALL ACCOUNTS FROM DRIVE', 'green');
+        } catch (e) {
+          alert('Drive load error: ' + e.message);
+        }
+      });
+    };
+
     // Boot
     window.addEventListener('DOMContentLoaded', () => {
+      state.setups = journalStore.setups || [];
+      state.playbook = journalStore.playbook || [];
+      state.settings = journalStore.settings || { beMin: -2, beMax: 2 };
+      state.trades = getActiveTrades();
+      refreshAccountDropdown();
       updateBeBufferUI();
       updateDashRangePills();
       resetTradeForm();
