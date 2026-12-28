@@ -2729,8 +2729,13 @@ if (!apiKey) {
           updateBeBufferUI();
           persistStore();
           cacheDriveFileId(chosen.id);
+          // switchJournal() first copies state.trades back into the active
+          // account, so point state at the loaded trades before calling it;
+          // otherwise a browser with 0 local trades overwrites the load.
+          state.trades = getActiveTrades();
           window.switchJournal(journalStore.activeAccount || Object.keys(journalStore.accounts)[0]);
-          showToast(`LOADED ${chosen.count} TRADE${chosen.count === 1 ? '' : 'S'} FROM DRIVE`, 'green');
+          const loadedCount = countJournalTrades(journalStore);
+          showToast(`LOADED ${loadedCount} TRADE${loadedCount === 1 ? '' : 'S'} FROM DRIVE`, 'green');
         } catch (e) {
           alert('Drive load error: ' + e.message);
         }
