@@ -288,8 +288,8 @@
           </div>
         </div>
         <div class="bg-term-card border border-term-border p-2.5 rounded-[2px]">
-          <div class="text-[10px] font-mono-num text-term-muted uppercase">Avg Max Run</div>
-          <div id="kpiAvgMaxRun" class="text-lg font-mono-num font-bold text-term-amber mt-0.5">0.00R</div>
+          <div class="text-[10px] font-mono-num text-term-muted uppercase">Avg Max Run (R)</div>
+          <div id="kpiAvgMaxRun" class="text-lg font-mono-num font-bold text-term-amber mt-0.5">--</div>
         </div>
         <div class="bg-term-card border border-term-border p-2.5 rounded-[2px]">
           <div class="text-[10px] font-mono-num text-term-muted uppercase">Total Trades</div>
@@ -302,6 +302,17 @@
             <span class="text-term-red">0</span><span class="text-neutral-600">/</span>
             <span class="text-neutral-400">0</span>
           </div>
+        </div>
+      </div>
+
+      <!-- Avg Max Run by Setup (winning trades only) -->
+      <div class="bg-term-card border border-term-border p-3 rounded-[2px]">
+        <div class="flex items-center justify-between mb-2">
+          <h3 class="text-[11px] font-mono-num font-bold text-term-amber tracking-wider">AVG MAX RUN BY SETUP</h3>
+          <span class="text-[10px] font-mono-num text-term-muted">WINNING TRADES // R</span>
+        </div>
+        <div class="relative h-56 w-full">
+          <canvas id="chartAvgMaxRunSetup"></canvas>
         </div>
       </div>
 
@@ -1347,7 +1358,9 @@
       const decided = wins.length + losses.length;
       const winRate = decided > 0 ? (wins.length / decided) * 100 : 0;
       const avgRealizedR = total > 0 ? trades.reduce((a, t) => a + (parseFloat(t.realizedR) || 0), 0) / total : 0;
-      const maxRunTrades = trades.filter(t => t.maxRun !== '' && t.maxRun !== null && !isNaN(parseFloat(t.maxRun)));
+      // Avg Max Run (R): winning trades only; blank/null Max Run excluded
+      // (never counted as zero). Selected account/range/filter via `trades`.
+      const maxRunTrades = wins.filter(t => t.maxRun !== '' && t.maxRun != null && isFinite(parseFloat(t.maxRun)));
       const avgMaxRun = maxRunTrades.length > 0 ? maxRunTrades.reduce((a, t) => a + parseFloat(t.maxRun), 0) / maxRunTrades.length : 0;
 
       // Expectancy (R)
@@ -1389,7 +1402,7 @@
       document.getElementById('kpiWinStreak').textContent = winStreak;
       document.getElementById('kpiLossStreak').textContent = lossStreak;
 
-      document.getElementById('kpiAvgMaxRun').textContent = `${avgMaxRun.toFixed(2)}R`;
+      document.getElementById('kpiAvgMaxRun').textContent = maxRunTrades.length > 0 ? `${avgMaxRun.toFixed(2)}R` : '--';
       document.getElementById('kpiTotalTrades').textContent = total;
       document.getElementById('kpiWLB').innerHTML = `
         <span class="text-term-green">${wins.length}</span><span class="text-neutral-600">/</span>
@@ -1774,6 +1787,79 @@
             }
           },
           scales: winRateScales
+        }
+      });
+
+      // 3b. Avg Max Run by Setup — winning trades with Max Run filled only.
+      // Blank/null excluded; setups sorted highest avg first (hold-more signal).
+      destroyChart('avgMaxRunSetup');
+      const mrSetupMap = {};
+      trades.forEach(t => {
+        if (classifyOutcome(t.pnl) !== 'Win') return;
+        if (t.maxRun === '' || t.maxRun == null || !isFinite(parseFloat(t.maxRun))) return;
+        const key = t.setup || 'Unassigned';
+        if (!mrSetupMap[key]) mrSetupMap[key] = [];
+        mrSetupMap[key].push(parseFloat(t.maxRun));
+      });
+      const mrSetupStats = Object.keys(mrSetupMap).map(k => ({
+        setup: k,
+        count: mrSetupMap[k].length,
+        avg: mrSetupMap[k].reduce((a, b) => a + b, 0) / mrSetupMap[k].length
+      })).sort((a, b) => b.avg - a.avg);
+      const mrMax = mrSetupStats.length ? Math.max(...mrSetupStats.map(s => s.avg)) : 0;
+      const mrRawStep = (mrMax * 1.1) / 6 || 0.5;
+      const mrStep = [0.25, 0.5, 1, 2, 2.5, 5, 10].find(s => s >= mrRawStep) || 10;
+      const mrAxisMax = mrSetupStats.length ? Math.ceil((mrMax * 1.1) / mrStep) * mrStep : 1;
+      state.charts.avgMaxRunSetup = new Chart(document.getElementById('chartAvgMaxRunSetup'), {
+        type: 'bar',
+        data: {
+          labels: mrSetupStats.length ? mrSetupStats.map(s => s.setup) : ['No Data'],
+          datasets: [{
+            label: 'Avg Max Run (R)',
+            data: mrSetupStats.length ? mrSetupStats.map(s => +s.avg.toFixed(2)) : [null],
+            backgroundColor: mrSetupStats.length ? 'rgba(255, 140, 0, 0.85)' : ['rgba(0, 0, 0, 0)'],
+            borderRadius: 2,
+            maxBarThickness: 72
+          }]
+        },
+        options: {
+          ...commonChartOptions,
+          plugins: {
+            ...commonChartOptions.plugins,
+            legend: { display: false },
+            tooltip: {
+              ...commonChartOptions.plugins.tooltip,
+              callbacks: {
+                label: (ctx) => {
+                  const s = mrSetupStats[ctx.dataIndex];
+                  if (!s) return 'Avg Max Run: -- (no winning trades with Max Run)';
+                  return `Avg Max Run: ${s.avg.toFixed(2)}R • ${s.count} winning trade${s.count === 1 ? '' : 's'}`;
+                }
+              }
+            }
+          },
+          scales: {
+            ...commonChartOptions.scales,
+            x: {
+              ...commonChartOptions.scales.x,
+              ticks: {
+                ...commonChartOptions.scales.x.ticks,
+                autoSkip: false,
+                maxRotation: 45,
+                minRotation: 0
+              }
+            },
+            y: {
+              ...commonChartOptions.scales.y,
+              min: 0,
+              max: mrAxisMax,
+              ticks: {
+                ...commonChartOptions.scales.y.ticks,
+                stepSize: mrStep,
+                callback: (value) => `${value}R`
+              }
+            }
+          }
         }
       });
 
