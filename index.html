@@ -2557,13 +2557,80 @@ if (!apiKey) {
       tokenClient.requestAccessToken({ prompt: 'consent' });
     }
 
-    async function findDriveFile() {
-      const q = encodeURIComponent(`name='${DRIVE_FILE_NAME}' and trashed=false`);
-      const res = await fetch(`https://www.googleapis.com/drive/v3/files?q=${q}&fields=files(id,name)`, {
+    // --- Drive safety helpers (fix: never treat an error/empty duplicate as success) ---
+    function countJournalTrades(store) {
+      if (!store || typeof store !== 'object' || !store.accounts || typeof store.accounts !== 'object' || Array.isArray(store.accounts) || !Object.keys(store.accounts).length) return -1;
+      let total = 0;
+      for (const list of Object.values(store.accounts)) {
+        if (!Array.isArray(list)) return -1;
+        total += list.length;
+      }
+      return total;
+    }
+    function isValidJournalStore(store) { return countJournalTrades(store) >= 0; }
+    function clearDriveFileCache() {
+      driveFileId = null;
+      localStorage.removeItem('drive_journal_file_id');
+    }
+    function cacheDriveFileId(id) {
+      driveFileId = id;
+      localStorage.setItem('drive_journal_file_id', id);
+    }
+    async function driveError(res, action) {
+      let detail = '';
+      try { const d = await res.json(); detail = (d && d.error && d.error.message) || ''; } catch (e) {}
+      const err = new Error(`${action} failed (${res.status})${detail ? ': ' + detail : ''}`);
+      err.status = res.status;
+      return err;
+    }
+    async function validateCachedDriveFile() {
+      if (!driveFileId) return false;
+      const res = await fetch(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(driveFileId)}?fields=id,name,trashed,modifiedTime`, {
         headers: { Authorization: `Bearer ${driveAccessToken}` }
       });
+      if (!res.ok) { clearDriveFileCache(); return false; }
+      const meta = await res.json();
+      if (!meta || meta.id !== driveFileId || meta.name !== DRIVE_FILE_NAME || meta.trashed) {
+        clearDriveFileCache();
+        return false;
+      }
+      return true;
+    }
+    async function listDriveFiles() {
+      const q = encodeURIComponent(`name='${DRIVE_FILE_NAME}' and trashed=false`);
+      const res = await fetch(`https://www.googleapis.com/drive/v3/files?q=${q}&orderBy=modifiedTime%20desc&pageSize=10&fields=files(id,name,modifiedTime)`, {
+        headers: { Authorization: `Bearer ${driveAccessToken}` }
+      });
+      if (!res.ok) throw await driveError(res, 'Drive search');
       const data = await res.json();
-      return data.files && data.files.length > 0 ? data.files[0].id : null;
+      return Array.isArray(data.files) ? data.files.filter(f => f && f.id && f.name === DRIVE_FILE_NAME) : [];
+    }
+    async function fetchDriveStore(fileId) {
+      const res = await fetch(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?alt=media`, {
+        headers: { Authorization: `Bearer ${driveAccessToken}` }
+      });
+      if (!res.ok) throw await driveError(res, 'Drive load');
+      const loaded = await res.json();
+      if (!isValidJournalStore(loaded)) throw new Error('Drive file is not a valid journal (missing accounts). Local data was not changed.');
+      return loaded;
+    }
+    // Prefer the newest file that actually contains trades; fall back to newest valid empty file.
+    async function findBestDriveJournal() {
+      const files = await listDriveFiles();
+      let newestValid = null;
+      for (const f of files) {
+        try {
+          const store = await fetchDriveStore(f.id);
+          const count = countJournalTrades(store);
+          if (!newestValid) newestValid = { id: f.id, store, count };
+          if (count > 0) return { id: f.id, store, count };
+        } catch (e) { /* skip unreadable/invalid duplicate, try next */ }
+      }
+      return newestValid;
+    }
+    async function findDriveFile() {
+      const files = await listDriveFiles();
+      return files.length ? files[0].id : null;
     }
 
     window.syncToGoogleDrive = function() {
@@ -2571,24 +2638,27 @@ if (!apiKey) {
         journalStore.accounts[journalStore.activeAccount] = state.trades;
       }
       persistStore();
+      const localCount = countJournalTrades(journalStore);
+      if (localCount === 0 && !confirm('This browser has 0 trades. Saving could overwrite your Drive journal with an empty one. Save anyway?')) {
+        showToast('SAVE CANCELLED — 0 TRADES', 'amber');
+        return;
+      }
 
       withDriveToken(async () => {
         const btn = document.getElementById('driveSaveBtn');
         btn.textContent = '⏳ SAVING...';
         try {
           const body = JSON.stringify(journalStore, null, 2);
-          if (!driveFileId) driveFileId = await findDriveFile();
-
-          if (driveFileId) {
-            await fetch(`https://www.googleapis.com/upload/drive/v3/files/${driveFileId}?uploadType=media`, {
+          const patchFile = async (id) => {
+            const res = await fetch(`https://www.googleapis.com/upload/drive/v3/files/${encodeURIComponent(id)}?uploadType=media`, {
               method: 'PATCH',
-              headers: {
-                Authorization: `Bearer ${driveAccessToken}`,
-                'Content-Type': 'application/json'
-              },
+              headers: { Authorization: `Bearer ${driveAccessToken}`, 'Content-Type': 'application/json' },
               body
             });
-          } else {
+            if (!res.ok) throw await driveError(res, 'Drive save');
+            return id;
+          };
+          const createFile = async () => {
             const form = new FormData();
             form.append('metadata', new Blob([JSON.stringify({ name: DRIVE_FILE_NAME, mimeType: 'application/json' })], { type: 'application/json' }));
             form.append('file', new Blob([body], { type: 'application/json' }));
@@ -2597,10 +2667,25 @@ if (!apiKey) {
               headers: { Authorization: `Bearer ${driveAccessToken}` },
               body: form
             });
+            if (!res.ok) throw await driveError(res, 'Drive save');
             const created = await res.json();
-            driveFileId = created.id;
+            if (!created || !created.id) throw new Error('Drive save failed: no file id returned.');
+            return created.id;
+          };
+
+          let savedId = null;
+          if (await validateCachedDriveFile()) {
+            try { savedId = await patchFile(driveFileId); }
+            catch (e) {
+              if (e.status !== 404 && e.status !== 403) throw e;
+              clearDriveFileCache();
+            }
           }
-          localStorage.setItem('drive_journal_file_id', driveFileId);
+          if (!savedId) {
+            const existingId = await findDriveFile();
+            savedId = existingId ? await patchFile(existingId) : await createFile();
+          }
+          cacheDriveFileId(savedId);
           btn.textContent = '✅ SAVED!';
           showToast('SAVED TO GOOGLE DRIVE', 'green');
           setTimeout(() => (btn.textContent = '☁️ SAVE TO DRIVE'), 2500);
@@ -2614,24 +2699,38 @@ if (!apiKey) {
     window.loadFromGoogleDrive = function() {
       withDriveToken(async () => {
         try {
-          if (!driveFileId) driveFileId = await findDriveFile();
-          if (!driveFileId) {
+          let chosen = null;
+          if (await validateCachedDriveFile()) {
+            try {
+              const store = await fetchDriveStore(driveFileId);
+              chosen = { id: driveFileId, store, count: countJournalTrades(store) };
+            } catch (e) {
+              if (e.status === 404 || e.status === 403) clearDriveFileCache();
+              else if (!/not a valid journal/.test(e.message)) throw e;
+              else clearDriveFileCache();
+              chosen = null;
+            }
+          }
+          // Cached file empty/invalid: look for a duplicate that has trades.
+          if (!chosen || chosen.count === 0) {
+            const best = await findBestDriveJournal();
+            if (best && (!chosen || best.count > chosen.count)) chosen = best;
+          }
+          if (!chosen) {
             alert('No saved journal file found in your Google Drive yet. Click SAVE TO DRIVE first.');
             return;
           }
-          const res = await fetch(`https://www.googleapis.com/drive/v3/files/${driveFileId}?alt=media`, {
-            headers: { Authorization: `Bearer ${driveAccessToken}` }
-          });
-          const loaded = await res.json();
-          journalStore = loaded;
-          if (!journalStore.accounts) journalStore.accounts = { 'Account 1': [], 'Account 2': [] };
+          // Only replace local data after a fully validated load.
+          journalStore = chosen.store;
+          if (journalStore.activeAccount !== '__ALL__' && !journalStore.accounts[journalStore.activeAccount]) journalStore.activeAccount = Object.keys(journalStore.accounts)[0];
           state.setups = journalStore.setups || [];
           state.playbook = journalStore.playbook || [];
           state.settings = journalStore.settings || { beMin: -2, beMax: 2 };
           updateBeBufferUI();
           persistStore();
+          cacheDriveFileId(chosen.id);
           window.switchJournal(journalStore.activeAccount || Object.keys(journalStore.accounts)[0]);
-          showToast('LOADED ALL ACCOUNTS FROM DRIVE', 'green');
+          showToast(`LOADED ${chosen.count} TRADE${chosen.count === 1 ? '' : 'S'} FROM DRIVE`, 'green');
         } catch (e) {
           alert('Drive load error: ' + e.message);
         }
