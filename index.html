@@ -1553,6 +1553,17 @@
         ? 'EQUITY CURVE // CUMULATIVE P/L ($)'
         : 'EQUITY CURVE // ACCOUNT BALANCE ($)';
       document.getElementById('equityPeakLabel').textContent = `PEAK: ${formatCurrency(peak)}`;
+      // Dynamic Y-axis: auto-fit to actual equity values (never anchored to 0
+      // for account balance), ~10% range padding, nice $ tick steps.
+      const eqMin = Math.min(...eqData), eqMax = Math.max(...eqData);
+      const eqRange = eqMax - eqMin;
+      const eqPad = eqRange > 0 ? eqRange * 0.10 : Math.max(100, Math.abs(eqMax) * 0.02);
+      const eqRawStep = ((eqRange + eqPad * 2) / 6) || 100;
+      const eqNiceSteps = [10, 20, 25, 50, 100, 200, 250, 500, 1000, 2000, 2500, 5000];
+      const eqMinStep = isCombined ? 50 : 100;
+      const eqStep = Math.max(eqMinStep, eqNiceSteps.find(s => s >= eqRawStep) || 5000);
+      const eqAxisMin = Math.floor((eqMin - eqPad) / eqStep) * eqStep;
+      const eqAxisMax = Math.ceil((eqMax + eqPad) / eqStep) * eqStep;
       state.charts.equity = new Chart(document.getElementById('chartEquity'), {
         type: 'line',
         data: {
@@ -1585,8 +1596,11 @@
             ...commonChartOptions.scales,
             y: {
               ...commonChartOptions.scales.y,
+              min: eqAxisMin,
+              max: eqAxisMax,
               ticks: {
                 ...commonChartOptions.scales.y.ticks,
+                stepSize: eqStep,
                 callback: (value) => formatCurrency(value)
               }
             }
