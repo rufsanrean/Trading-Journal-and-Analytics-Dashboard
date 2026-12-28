@@ -665,6 +665,31 @@
                 <input id="formDuration" type="text" placeholder="e.g. 25m, 1h 15m, 45m" class="term-input w-full px-2.5 py-2 text-xs font-mono-num" />
               </div>
 
+              <div>
+                <label class="block text-[10px] font-mono-num text-term-muted mb-1">ENTRY PRICE</label>
+                <input id="formEntryPrice" type="number" step="0.01" placeholder="e.g. 3615.33" class="term-input w-full px-2.5 py-2 text-xs font-mono-num" />
+              </div>
+              <div>
+                <label class="block text-[10px] font-mono-num text-term-muted mb-1">STOP LOSS PRICE</label>
+                <input id="formStopLossPrice" type="number" step="0.01" placeholder="e.g. 3606.31" class="term-input w-full px-2.5 py-2 text-xs font-mono-num" />
+              </div>
+              <div>
+                <label class="block text-[10px] font-mono-num text-term-muted mb-1">TP (CLOSE PRICE)</label>
+                <input id="formTpClosePrice" type="number" step="0.01" placeholder="e.g. 3639.12" class="term-input w-full px-2.5 py-2 text-xs font-mono-num" />
+              </div>
+              <div>
+                <label class="block text-[10px] font-mono-num text-term-muted mb-1">TIMEFRAME (AUTO)</label>
+                <div id="formTimeframe" class="term-input w-full px-2.5 py-2 text-xs font-mono-num font-bold text-term-amber">--</div>
+              </div>
+              <div>
+                <label class="block text-[10px] font-mono-num text-term-muted mb-1">OPEN TIME</label>
+                <input id="formOpenTime" type="time" step="1" class="term-input w-full px-2.5 py-2 text-xs font-mono-num" />
+              </div>
+              <div>
+                <label class="block text-[10px] font-mono-num text-term-muted mb-1">CLOSE TIME</label>
+                <input id="formCloseTime" type="time" step="1" class="term-input w-full px-2.5 py-2 text-xs font-mono-num" />
+              </div>
+
               <div class="sm:col-span-2">
                 <label class="block text-[10px] font-mono-num text-term-muted mb-1">SETUP (EDITABLE)</label>
                 <div class="flex gap-2">
@@ -803,6 +828,18 @@
           <div class="bg-term-panel border border-term-border p-2.5 rounded-[2px] col-span-2 sm:col-span-4 flex items-center justify-between">
             <span class="text-[10px] text-term-muted">DURATION</span>
             <span id="detailDuration" class="font-bold text-white">--</span>
+          </div>
+          <button type="button" id="detailTradeDetailsBtn" aria-expanded="false" class="col-span-2 sm:col-span-4 flex items-center justify-between bg-term-panel border border-term-border hover:border-term-borderHi px-2.5 py-2 rounded-[2px] text-left">
+            <span class="text-[10px] text-term-muted">TRADE DETAILS</span>
+            <span class="text-term-amber font-bold" aria-hidden="true">☰</span>
+          </button>
+          <div id="detailTradeDetails" class="hidden col-span-2 sm:col-span-4 bg-term-panel border border-term-border p-2.5 rounded-[2px] space-y-1.5">
+            <div class="flex items-center justify-between gap-3"><span class="text-[10px] text-term-muted">ENTRY PRICE</span><span id="detailEntryPrice" class="font-bold text-white">--</span></div>
+            <div class="flex items-center justify-between gap-3"><span class="text-[10px] text-term-muted">STOP LOSS PRICE</span><span id="detailStopLossPrice" class="font-bold text-white">--</span></div>
+            <div class="flex items-center justify-between gap-3"><span class="text-[10px] text-term-muted">TP (CLOSE PRICE)</span><span id="detailTpClosePrice" class="font-bold text-white">--</span></div>
+            <div class="flex items-center justify-between gap-3"><span class="text-[10px] text-term-muted">OPEN TIME</span><span id="detailOpenTime" class="font-bold text-white">--</span></div>
+            <div class="flex items-center justify-between gap-3"><span class="text-[10px] text-term-muted">CLOSE TIME</span><span id="detailCloseTime" class="font-bold text-white">--</span></div>
+            <div class="flex items-center justify-between gap-3"><span class="text-[10px] text-term-muted">TIMEFRAME</span><span id="detailTimeframe" class="font-bold text-term-amber">--</span></div>
           </div>
         </div>
 
@@ -991,6 +1028,22 @@
         year: 'numeric', month: '2-digit', day: '2-digit'
       });
       return formatter.format(now);
+    }
+
+    function deriveTimeframe(openTime) {
+      const m = String(openTime || '').match(/^(?:\d{1,2}):(\d{2})(?::\d{2})?$/);
+      if (!m) return '';
+      const minute = parseInt(m[1], 10);
+      if (minute < 15) return '0M';
+      if (minute < 30) return '15M';
+      if (minute < 45) return '30M';
+      return '45M';
+    }
+    function formatPrice(v) {
+      return v !== '' && v != null && isFinite(parseFloat(v)) ? parseFloat(v).toFixed(2) : '--';
+    }
+    function updateFormTimeframe() {
+      document.getElementById('formTimeframe').textContent = deriveTimeframe(document.getElementById('formOpenTime').value) || '--';
     }
 
     function parseDurationToMinutes(durStr) {
@@ -2042,6 +2095,14 @@
       rEl.className = `font-bold mt-0.5 ${t.realizedR > 0 ? 'text-term-green' : t.realizedR < 0 ? 'text-term-red' : 'text-white'}`;
       document.getElementById('detailMaxRun').textContent = t.maxRun !== '' && t.maxRun != null ? `${parseFloat(t.maxRun).toFixed(2)}R` : '--';
       document.getElementById('detailDuration').textContent = t.duration || '--';
+      document.getElementById('detailEntryPrice').textContent = formatPrice(t.entryPrice);
+      document.getElementById('detailStopLossPrice').textContent = formatPrice(t.stopLossPrice);
+      document.getElementById('detailTpClosePrice').textContent = formatPrice(t.tpClosePrice);
+      document.getElementById('detailOpenTime').textContent = t.openTime || '--';
+      document.getElementById('detailCloseTime').textContent = t.closeTime || '--';
+      document.getElementById('detailTimeframe').textContent = deriveTimeframe(t.openTime) || t.timeframe || '--';
+      document.getElementById('detailTradeDetails').classList.add('hidden');
+      document.getElementById('detailTradeDetailsBtn').setAttribute('aria-expanded', 'false');
       document.getElementById('detailThoughts').textContent = t.thoughts || 'No notes recorded for this trade.';
 
       const chartImg = document.getElementById('detailChartImg');
@@ -2058,6 +2119,11 @@
       document.getElementById('tradeDetailModal').classList.remove('hidden');
     };
 
+    document.getElementById('detailTradeDetailsBtn').addEventListener('click', () => {
+      const panel = document.getElementById('detailTradeDetails');
+      const open = panel.classList.toggle('hidden') === false;
+      document.getElementById('detailTradeDetailsBtn').setAttribute('aria-expanded', String(open));
+    });
     document.getElementById('closeDetailModalBtn').addEventListener('click', () => {
       document.getElementById('tradeDetailModal').classList.add('hidden');
     });
@@ -2217,6 +2283,7 @@
       setDirectionButtons('Long');
       clearChartImage();
       clearHistImage();
+      updateFormTimeframe();
       updateFormAutoCalc();
     }
 
@@ -2231,6 +2298,12 @@
       document.getElementById('formSl').value = t.sl;
       document.getElementById('formMaxRun').value = t.maxRun ?? '';
       document.getElementById('formDuration').value = t.duration || '';
+      document.getElementById('formEntryPrice').value = t.entryPrice ?? '';
+      document.getElementById('formStopLossPrice').value = t.stopLossPrice ?? '';
+      document.getElementById('formTpClosePrice').value = t.tpClosePrice ?? '';
+      document.getElementById('formOpenTime').value = t.openTime || '';
+      document.getElementById('formCloseTime').value = t.closeTime || '';
+      updateFormTimeframe();
       document.getElementById('formSetup').value = t.setup || '';
       document.getElementById('formThoughts').value = t.thoughts || '';
       if (t.chartImg) {
@@ -2245,6 +2318,7 @@
       updateFormAutoCalc();
     }
 
+    document.getElementById('formOpenTime').addEventListener('input', updateFormTimeframe);
     document.getElementById('cancelEditBtn').addEventListener('click', resetTradeForm);
     document.getElementById('resetFormBtn').addEventListener('click', resetTradeForm);
 
@@ -2306,6 +2380,12 @@
         realizedR: calcRealizedR(pnl, sl),
         maxRun: maxRunVal !== '' ? parseFloat(maxRunVal) : '',
         duration: document.getElementById('formDuration').value.trim(),
+        entryPrice: document.getElementById('formEntryPrice').value !== '' ? parseFloat(document.getElementById('formEntryPrice').value) : '',
+        stopLossPrice: document.getElementById('formStopLossPrice').value !== '' ? parseFloat(document.getElementById('formStopLossPrice').value) : '',
+        tpClosePrice: document.getElementById('formTpClosePrice').value !== '' ? parseFloat(document.getElementById('formTpClosePrice').value) : '',
+        openTime: document.getElementById('formOpenTime').value,
+        closeTime: document.getElementById('formCloseTime').value,
+        timeframe: deriveTimeframe(document.getElementById('formOpenTime').value),
         setup: document.getElementById('formSetup').value,
         thoughts: document.getElementById('formThoughts').value.trim(),
         chartImg: state.chartImgDataUrl || ''
