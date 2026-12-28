@@ -305,17 +305,6 @@
         </div>
       </div>
 
-      <!-- Avg Max Run by Setup (winning trades only) -->
-      <div class="bg-term-card border border-term-border p-3 rounded-[2px]">
-        <div class="flex items-center justify-between mb-2">
-          <h3 class="text-[11px] font-mono-num font-bold text-term-amber tracking-wider">AVG MAX RUN BY SETUP</h3>
-          <span class="text-[10px] font-mono-num text-term-muted">WINNING TRADES // R</span>
-        </div>
-        <div class="relative h-56 w-full">
-          <canvas id="chartAvgMaxRunSetup"></canvas>
-        </div>
-      </div>
-
       <!-- CHARTS GRID -->
       <div class="grid grid-cols-1 lg:grid-cols-12 gap-3">
         <!-- Equity Curve (8 cols) -->
@@ -424,14 +413,14 @@
           </div>
         </div>
 
-        <!-- Max Run (R) vs Realized (R) (7 cols) -->
+        <!-- Average Max Run: Total + setups with wins (7 cols) -->
         <div class="lg:col-span-7 bg-term-card border border-term-border p-3 rounded-[2px]">
           <div class="flex items-center justify-between mb-2">
-            <h3 class="text-[11px] font-mono-num font-bold text-term-amber tracking-wider">MAX RUN (R) VS. REALIZED (R)</h3>
-            <span class="text-[10px] font-mono-num text-term-muted">LEFT ON THE TABLE</span>
+            <h3 class="text-[11px] font-mono-num font-bold text-term-amber tracking-wider">AVERAGE MAX RUN</h3>
+            <span class="text-[10px] font-mono-num text-term-muted">WINNING TRADES // R</span>
           </div>
           <div class="relative h-56 w-full">
-            <canvas id="chartMaxRun"></canvas>
+            <canvas id="chartAvgMaxRunSetup"></canvas>
           </div>
         </div>
       </div>
@@ -1790,22 +1779,30 @@
         }
       });
 
-      // 3b. Avg Max Run by Setup — winning trades with Max Run filled only.
-      // Blank/null excluded; setups sorted highest avg first (hold-more signal).
+      // 3b. Average Max Run — Total first, then only setups with winning
+      // trades that have Max Run filled. Blank/null excluded; setups sorted
+      // highest avg first (hold-more signal).
       destroyChart('avgMaxRunSetup');
       const mrSetupMap = {};
+      const mrAllWins = [];
       trades.forEach(t => {
         if (classifyOutcome(t.pnl) !== 'Win') return;
         if (t.maxRun === '' || t.maxRun == null || !isFinite(parseFloat(t.maxRun))) return;
         const key = t.setup || 'Unassigned';
         if (!mrSetupMap[key]) mrSetupMap[key] = [];
         mrSetupMap[key].push(parseFloat(t.maxRun));
+        mrAllWins.push(parseFloat(t.maxRun));
       });
-      const mrSetupStats = Object.keys(mrSetupMap).map(k => ({
+      const mrSetupOnlyStats = Object.keys(mrSetupMap).map(k => ({
         setup: k,
         count: mrSetupMap[k].length,
         avg: mrSetupMap[k].reduce((a, b) => a + b, 0) / mrSetupMap[k].length
       })).sort((a, b) => b.avg - a.avg);
+      const mrSetupStats = mrAllWins.length ? [{
+        setup: 'Total',
+        count: mrAllWins.length,
+        avg: mrAllWins.reduce((a, b) => a + b, 0) / mrAllWins.length
+      }, ...mrSetupOnlyStats] : [];
       const mrMax = mrSetupStats.length ? Math.max(...mrSetupStats.map(s => s.avg)) : 0;
       const mrRawStep = (mrMax * 1.1) / 6 || 0.5;
       const mrStep = [0.25, 0.5, 1, 2, 2.5, 5, 10].find(s => s >= mrRawStep) || 10;
@@ -1817,7 +1814,9 @@
           datasets: [{
             label: 'Avg Max Run (R)',
             data: mrSetupStats.length ? mrSetupStats.map(s => +s.avg.toFixed(2)) : [null],
-            backgroundColor: mrSetupStats.length ? 'rgba(255, 140, 0, 0.85)' : ['rgba(0, 0, 0, 0)'],
+            backgroundColor: mrSetupStats.length
+              ? mrSetupStats.map((s, i) => i === 0 ? 'rgba(0, 200, 83, 0.85)' : 'rgba(255, 140, 0, 0.85)')
+              : ['rgba(0, 0, 0, 0)'],
             borderRadius: 2,
             maxBarThickness: 72
           }]
@@ -1883,30 +1882,6 @@
         }
       });
 
-      // 5. Max Run vs Realized R
-      destroyChart('maxRun');
-      const mrTrades = trades.slice(-20);
-      state.charts.maxRun = new Chart(document.getElementById('chartMaxRun'), {
-        type: 'bar',
-        data: {
-          labels: mrTrades.map(t => `#${t.tradeNumber}`),
-          datasets: [
-            {
-              label: 'Max Run (R)',
-              data: mrTrades.map(t => parseFloat(t.maxRun) || 0),
-              backgroundColor: 'rgba(255, 140, 0, 0.75)',
-              borderRadius: 2
-            },
-            {
-              label: 'Realized (R)',
-              data: mrTrades.map(t => parseFloat(t.realizedR) || 0),
-              backgroundColor: mrTrades.map(t => (parseFloat(t.realizedR) || 0) >= 0 ? '#00c853' : '#ff3d00'),
-              borderRadius: 2
-            }
-          ]
-        },
-        options: commonChartOptions
-      });
     }
 
     // Dashboard filter pill events
