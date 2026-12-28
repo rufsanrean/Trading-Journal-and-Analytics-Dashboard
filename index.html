@@ -370,8 +370,8 @@
         <!-- Performance by Day of Week (6 cols) -->
         <div class="lg:col-span-6 bg-term-card border border-term-border p-3 rounded-[2px]">
           <div class="flex items-center justify-between mb-2">
-            <h3 class="text-[11px] font-mono-num font-bold text-term-amber tracking-wider">PERFORMANCE BY DAY (EST)</h3>
-            <span class="text-[10px] font-mono-num text-term-muted">NET P/L ($)</span>
+            <h3 class="text-[11px] font-mono-num font-bold text-term-amber tracking-wider">PERFORMANCE BY DAY (EST) // WIN RATE (%)</h3>
+            <span class="text-[10px] font-mono-num text-term-muted">WIN RATE (%)</span>
           </div>
           <div class="relative h-56 w-full">
             <canvas id="chartDayOfWeek"></canvas>
@@ -381,8 +381,8 @@
         <!-- What's Working vs Not: Setup Performance (6 cols) -->
         <div class="lg:col-span-6 bg-term-card border border-term-border p-3 rounded-[2px]">
           <div class="flex items-center justify-between mb-2">
-            <h3 class="text-[11px] font-mono-num font-bold text-term-amber tracking-wider">SETUP PERFORMANCE // NET P/L ($)</h3>
-            <span class="text-[10px] font-mono-num text-term-muted">WINNING VS LOSING</span>
+            <h3 class="text-[11px] font-mono-num font-bold text-term-amber tracking-wider">SETUP PERFORMANCE // WIN RATE (%)</h3>
+            <span class="text-[10px] font-mono-num text-term-muted">WIN RATE (%)</span>
           </div>
           <div class="relative h-56 w-full">
             <canvas id="chartSetup"></canvas>
@@ -1602,54 +1602,108 @@
         }
       });
 
-      // 2. Day of Week
+      // Win-rate helper: matches dashboard KPI logic — wins / (wins + losses),
+      // breakevens (inside buffer) excluded from the denominator.
+      const winRateStats = (arr) => {
+        let w = 0, l = 0, be = 0;
+        arr.forEach(t => {
+          const o = classifyOutcome(t.pnl);
+          if (o === 'Win') w++;
+          else if (o === 'Loss') l++;
+          else be++;
+        });
+        const decided = w + l;
+        return { w, l, be, total: arr.length, rate: decided > 0 ? +((w / decided) * 100).toFixed(1) : null };
+      };
+      const winRateTooltip = (stats) => (ctx) => {
+        const s = stats[ctx.dataIndex];
+        if (!s || s.rate === null) return 'Win Rate: -- (no decided trades)';
+        const bePart = s.be > 0 ? ` • ${s.be}BE` : '';
+        return `Win Rate: ${Math.round(s.rate)}% (${s.w}W-${s.l}L)${bePart} • ${s.total} trade${s.total === 1 ? '' : 's'}`;
+      };
+      const winRateScales = {
+        ...commonChartOptions.scales,
+        y: {
+          ...commonChartOptions.scales.y,
+          min: 0,
+          max: 100,
+          ticks: {
+            ...commonChartOptions.scales.y.ticks,
+            stepSize: 20,
+            callback: (value) => `${value}%`
+          }
+        }
+      };
+      const winRateColors = (stats) => stats.map(s =>
+        s.rate === null ? 'rgba(0, 0, 0, 0)' : s.rate >= 50 ? '#00c853' : '#ff3d00'
+      );
+
+      // 2. Day of Week — Win Rate (%)
       destroyChart('day');
       const dayOrder = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
       const dayShortLabels = ['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT', 'SUN'];
-      const dayPnl = dayOrder.map(day =>
-        trades.filter(t => (t.day || getDayNameFromDateStr(t.date)) === day)
-              .reduce((a, t) => a + (parseFloat(t.pnl) || 0), 0)
+      const dayStats = dayOrder.map(day =>
+        winRateStats(trades.filter(t => (t.day || getDayNameFromDateStr(t.date)) === day))
       );
       state.charts.day = new Chart(document.getElementById('chartDayOfWeek'), {
         type: 'bar',
         data: {
           labels: dayShortLabels,
           datasets: [{
-            label: 'Net P/L ($)',
-            data: dayPnl.map(v => +v.toFixed(2)),
-            backgroundColor: dayPnl.map(v => v > 0 ? '#00c853' : v < 0 ? '#ff3d00' : '#444444'),
-            borderRadius: 2
+            label: 'Win Rate (%)',
+            data: dayStats.map(s => s.rate),
+            backgroundColor: winRateColors(dayStats),
+            borderRadius: 2,
+            minBarLength: 2
           }]
         },
         options: {
           ...commonChartOptions,
-          plugins: { ...commonChartOptions.plugins, legend: { display: false } }
+          plugins: {
+            ...commonChartOptions.plugins,
+            legend: { display: false },
+            tooltip: {
+              ...commonChartOptions.plugins.tooltip,
+              callbacks: { label: winRateTooltip(dayStats) }
+            }
+          },
+          scales: winRateScales
         }
       });
 
-      // 3. Setup Performance
+      // 3. Setup Performance — Win Rate (%)
       destroyChart('setup');
       const sMap = {};
       trades.forEach(t => {
         const key = t.setup || 'Unassigned';
-        sMap[key] = (sMap[key] || 0) + (parseFloat(t.pnl) || 0);
+        if (!sMap[key]) sMap[key] = [];
+        sMap[key].push(t);
       });
       const sLabels = Object.keys(sMap);
-      const sVals = sLabels.map(k => +sMap[k].toFixed(2));
+      const sStats = sLabels.map(k => winRateStats(sMap[k]));
       state.charts.setup = new Chart(document.getElementById('chartSetup'), {
         type: 'bar',
         data: {
           labels: sLabels.length ? sLabels : ['No Data'],
           datasets: [{
-            label: 'Net P/L ($)',
-            data: sVals.length ? sVals : [0],
-            backgroundColor: sVals.map(v => v > 0 ? '#00c853' : v < 0 ? '#ff3d00' : '#444444'),
-            borderRadius: 2
+            label: 'Win Rate (%)',
+            data: sStats.length ? sStats.map(s => s.rate) : [null],
+            backgroundColor: sStats.length ? winRateColors(sStats) : ['rgba(0, 0, 0, 0)'],
+            borderRadius: 2,
+            minBarLength: 2
           }]
         },
         options: {
           ...commonChartOptions,
-          plugins: { ...commonChartOptions.plugins, legend: { display: false } }
+          plugins: {
+            ...commonChartOptions.plugins,
+            legend: { display: false },
+            tooltip: {
+              ...commonChartOptions.plugins.tooltip,
+              callbacks: { label: winRateTooltip(sStats) }
+            }
+          },
+          scales: winRateScales
         }
       });
 
