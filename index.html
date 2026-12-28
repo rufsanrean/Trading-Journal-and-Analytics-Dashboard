@@ -1543,10 +1543,22 @@
       let running = equityStart, peak = equityStart;
       const eqLabels = ['Start'];
       const eqData = [equityStart];
-      trades.forEach(t => {
+      // X-axis labels: short trade dates (e.g. "Dec 24"). Combined view is
+      // sorted chronologically so dates run left-to-right across accounts.
+      const MONTH_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+      const shortDateLabel = (t) => {
+        const [y, m, d] = String(t.date || '').split('-').map(Number);
+        return (y && m >= 1 && m <= 12 && d) ? `${MONTH_SHORT[m - 1]} ${d}` : `#${t.tradeNumber}`;
+      };
+      const eqTrades = isCombined
+        ? [...trades].sort((a, b) =>
+            String(a.date || '').localeCompare(String(b.date || '')) ||
+            (parseFloat(a.tradeNumber) || 0) - (parseFloat(b.tradeNumber) || 0))
+        : trades;
+      eqTrades.forEach(t => {
         running += parseFloat(t.pnl) || 0;
         if (running > peak) peak = running;
-        eqLabels.push(`#${t.tradeNumber}`);
+        eqLabels.push(shortDateLabel(t));
         eqData.push(+running.toFixed(2));
       });
       document.getElementById('equityCurveTitle').textContent = isCombined
@@ -1588,12 +1600,27 @@
             tooltip: {
               ...commonChartOptions.plugins.tooltip,
               callbacks: {
-                label: (ctx) => `${isCombined ? 'Cumulative P/L' : 'Equity'}: ${formatCurrency(ctx.parsed.y)}`
+                // Title defaults to the X label (Start / short date).
+                label: (ctx) => {
+                  const t = eqTrades[ctx.dataIndex - 1];
+                  const tradePart = t ? ` • #${t.tradeNumber}` : '';
+                  return `${isCombined ? 'Cumulative P/L' : 'Equity'}: ${formatCurrency(ctx.parsed.y)}${tradePart}`;
+                }
               }
             }
           },
           scales: {
             ...commonChartOptions.scales,
+            x: {
+              ...commonChartOptions.scales.x,
+              ticks: {
+                ...commonChartOptions.scales.x.ticks,
+                autoSkip: true,
+                maxTicksLimit: 7,
+                maxRotation: 45,
+                minRotation: 0
+              }
+            },
             y: {
               ...commonChartOptions.scales.y,
               min: eqAxisMin,
