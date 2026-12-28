@@ -274,10 +274,18 @@
         <div class="bg-term-card border border-term-border p-2.5 rounded-[2px]">
           <div class="text-[10px] font-mono-num text-term-muted uppercase">Expectancy (R)</div>
           <div id="kpiExpectancy" class="text-lg font-mono-num font-bold mt-0.5">0.00R</div>
+          <div class="border-t border-term-border mt-2 pt-2">
+            <div class="text-[10px] font-mono-num text-term-muted uppercase">Win Streak</div>
+            <div id="kpiWinStreak" class="text-lg font-mono-num font-bold text-term-green mt-0.5">0</div>
+          </div>
         </div>
         <div class="bg-term-card border border-term-border p-2.5 rounded-[2px]">
           <div class="text-[10px] font-mono-num text-term-muted uppercase">Avg Realized R</div>
           <div id="kpiAvgRealizedR" class="text-lg font-mono-num font-bold mt-0.5">0.00R</div>
+          <div class="border-t border-term-border mt-2 pt-2">
+            <div class="text-[10px] font-mono-num text-term-muted uppercase">Loss Streak</div>
+            <div id="kpiLossStreak" class="text-lg font-mono-num font-bold text-term-red mt-0.5">0</div>
+          </div>
         </div>
         <div class="bg-term-card border border-term-border p-2.5 rounded-[2px]">
           <div class="text-[10px] font-mono-num text-term-muted uppercase">Avg Max Run</div>
@@ -1348,6 +1356,22 @@
       const wrDec = decided > 0 ? wins.length / decided : 0;
       const expectancy = (wrDec * avgWinR) - ((1 - wrDec) * avgLossR);
 
+      // Longest win/loss streaks (labels omit "longest"): chronological
+      // selected account/range trades; combined sorted across accounts by
+      // date then trade #. Breakeven breaks both streaks.
+      const streakTrades = [...trades].sort((a, b) =>
+        String(a.date || '').localeCompare(String(b.date || '')) ||
+        (parseFloat(a.tradeNumber) || 0) - (parseFloat(b.tradeNumber) || 0));
+      let winStreak = 0, lossStreak = 0, curWin = 0, curLoss = 0;
+      streakTrades.forEach(t => {
+        const o = classifyOutcome(t.pnl);
+        if (o === 'Win') { curWin++; curLoss = 0; }
+        else if (o === 'Loss') { curLoss++; curWin = 0; }
+        else { curWin = 0; curLoss = 0; }
+        if (curWin > winStreak) winStreak = curWin;
+        if (curLoss > lossStreak) lossStreak = curLoss;
+      });
+
       // Update KPIs
       const pnlEl = document.getElementById('kpiTotalPnl');
       pnlEl.textContent = formatCurrency(totalPnl);
@@ -1361,6 +1385,9 @@
       const rEl = document.getElementById('kpiAvgRealizedR');
       rEl.textContent = `${avgRealizedR >= 0 ? '+' : ''}${avgRealizedR.toFixed(2)}R`;
       rEl.className = `text-lg font-mono-num font-bold mt-0.5 ${avgRealizedR > 0 ? 'text-term-green' : avgRealizedR < 0 ? 'text-term-red' : 'text-white'}`;
+
+      document.getElementById('kpiWinStreak').textContent = winStreak;
+      document.getElementById('kpiLossStreak').textContent = lossStreak;
 
       document.getElementById('kpiAvgMaxRun').textContent = `${avgMaxRun.toFixed(2)}R`;
       document.getElementById('kpiTotalTrades').textContent = total;
