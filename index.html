@@ -143,8 +143,6 @@
         <span class="text-neutral-300">ASIAN SESSION</span>
         <span class="text-term-borderHi">•</span>
         <span class="text-neutral-300">EST</span>
-        <span class="text-term-borderHi">•</span>
-        <span class="text-term-amberBright" id="headerBeBufferText">BE BUFFER: -$2 TO +$2</span>
       </div>
       <div class="flex items-center gap-3 shrink-0">
         <span id="syncStatusBadge" class="text-[10px] px-1.5 py-0.5 border border-term-border bg-term-card text-neutral-400">
@@ -190,9 +188,6 @@
       <div class="flex items-center gap-2 shrink-0">
         <button onclick="location.replace(location.pathname + '?v=' + Date.now() + location.hash)" title="Refresh app" aria-label="Refresh app" class="bg-term-elevated hover:bg-term-card text-neutral-300 border border-term-border font-mono-num font-bold text-[11px] px-2 py-1.5 rounded-[2px] transition-colors whitespace-nowrap">
           ↻ <span class="hidden sm:inline">REFRESH</span>
-        </button>
-        <button onclick="switchTab('log')" class="bg-term-amber hover:bg-term-amberBright text-black font-mono-num font-bold text-[11px] px-2.5 py-1.5 rounded-[2px] transition-colors whitespace-nowrap">
-          + LOG
         </button>
       </div>
     </div>
@@ -1260,9 +1255,6 @@
     function updateBeBufferUI() {
       document.getElementById('beMinInput').value = state.settings.beMin;
       document.getElementById('beMaxInput').value = state.settings.beMax;
-      const minStr = state.settings.beMin < 0 ? `-$${Math.abs(state.settings.beMin)}` : `$${state.settings.beMin}`;
-      const maxStr = state.settings.beMax >= 0 ? `+$${state.settings.beMax}` : `-$${Math.abs(state.settings.beMax)}`;
-      document.getElementById('headerBeBufferText').textContent = `BE BUFFER: ${minStr} TO ${maxStr}`;
     }
 
     // =========================================================================
