@@ -294,8 +294,8 @@
         <!-- Equity Curve (8 cols) -->
         <div class="lg:col-span-8 bg-term-card border border-term-border p-3 rounded-[2px] flex flex-col">
           <div class="flex items-center justify-between mb-2">
-            <h3 class="text-[11px] font-mono-num font-bold text-term-amber tracking-wider">EQUITY CURVE // CUMULATIVE P/L ($)</h3>
-            <span id="equityPeakLabel" class="text-[10px] font-mono-num text-term-muted">PEAK: $0.00</span>
+            <h3 id="equityCurveTitle" class="text-[11px] font-mono-num font-bold text-term-amber tracking-wider">EQUITY CURVE // ACCOUNT BALANCE ($)</h3>
+            <span id="equityPeakLabel" class="text-[10px] font-mono-num text-term-muted">PEAK: $5000.00</span>
           </div>
           <div class="relative h-60 w-full">
             <canvas id="chartEquity"></canvas>
@@ -1541,23 +1541,29 @@
 
     function renderCharts(trades, avgWinHold, avgLossHold) {
       // 1. Equity Curve
+      // Single account: balance from $5,000 start. Combined: cumulative P/L from $0.
       destroyChart('equity');
-      let running = 0, peak = 0;
+      const isCombined = journalStore.activeAccount === '__ALL__';
+      const equityStart = isCombined ? 0 : 5000;
+      let running = equityStart, peak = equityStart;
       const eqLabels = ['Start'];
-      const eqData = [0];
+      const eqData = [equityStart];
       trades.forEach(t => {
         running += parseFloat(t.pnl) || 0;
         if (running > peak) peak = running;
         eqLabels.push(`#${t.tradeNumber}`);
         eqData.push(+running.toFixed(2));
       });
+      document.getElementById('equityCurveTitle').textContent = isCombined
+        ? 'EQUITY CURVE // CUMULATIVE P/L ($)'
+        : 'EQUITY CURVE // ACCOUNT BALANCE ($)';
       document.getElementById('equityPeakLabel').textContent = `PEAK: ${formatCurrency(peak)}`;
       state.charts.equity = new Chart(document.getElementById('chartEquity'), {
         type: 'line',
         data: {
           labels: eqLabels,
           datasets: [{
-            label: 'Equity ($)',
+            label: isCombined ? 'Cumulative P/L ($)' : 'Equity ($)',
             data: eqData,
             borderColor: '#ff8c00',
             backgroundColor: 'rgba(255, 140, 0, 0.12)',
@@ -1570,7 +1576,26 @@
         },
         options: {
           ...commonChartOptions,
-          plugins: { ...commonChartOptions.plugins, legend: { display: false } }
+          plugins: {
+            ...commonChartOptions.plugins,
+            legend: { display: false },
+            tooltip: {
+              ...commonChartOptions.plugins.tooltip,
+              callbacks: {
+                label: (ctx) => `${isCombined ? 'Cumulative P/L' : 'Equity'}: ${formatCurrency(ctx.parsed.y)}`
+              }
+            }
+          },
+          scales: {
+            ...commonChartOptions.scales,
+            y: {
+              ...commonChartOptions.scales.y,
+              ticks: {
+                ...commonChartOptions.scales.y.ticks,
+                callback: (value) => formatCurrency(value)
+              }
+            }
+          }
         }
       });
 
