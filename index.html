@@ -1270,6 +1270,7 @@
 
     // CRUD Helpers (synced with Multi-Account Store)
     async function persistTrade(trade) {
+      markJournalDirty();
       if (!trade.id) trade.id = 'tr_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
       if (state.cloudEnabled && state.userId) {
         await setDoc(doc(state.db, 'artifacts', state.appId, 'users', state.userId, 'trades', trade.id), trade);
@@ -1287,6 +1288,7 @@
     }
 
     async function removeTrade(tradeId) {
+      markJournalDirty();
       if (state.cloudEnabled && state.userId) {
         await deleteDoc(doc(state.db, 'artifacts', state.appId, 'users', state.userId, 'trades', tradeId));
       } else {
@@ -1309,6 +1311,7 @@
       const clean = name.trim();
       if (!clean) return;
       if (state.setups.some(s => s.name.toLowerCase() === clean.toLowerCase())) return;
+      markJournalDirty();
       const obj = { id: 'st_' + Date.now() + '_' + Math.random().toString(36).slice(2, 5), name: clean };
       if (state.cloudEnabled && state.userId) {
         await setDoc(doc(state.db, 'artifacts', state.appId, 'users', state.userId, 'setups', obj.id), obj);
@@ -1320,6 +1323,7 @@
     }
 
     async function removeSetup(setupId) {
+      markJournalDirty();
       if (state.cloudEnabled && state.userId) {
         await deleteDoc(doc(state.db, 'artifacts', state.appId, 'users', state.userId, 'setups', setupId));
       } else {
@@ -1330,6 +1334,7 @@
     }
 
     async function persistPlay(play) {
+      markJournalDirty();
       if (!play.id) play.id = 'pl_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
       if (state.cloudEnabled && state.userId) {
         await setDoc(doc(state.db, 'artifacts', state.appId, 'users', state.userId, 'playbook', play.id), play);
@@ -1345,6 +1350,7 @@
     }
 
     async function removePlay(playId) {
+      markJournalDirty();
       if (state.cloudEnabled && state.userId) {
         await deleteDoc(doc(state.db, 'artifacts', state.appId, 'users', state.userId, 'playbook', playId));
       } else {
@@ -1355,6 +1361,7 @@
     }
 
     async function persistSettings() {
+      markJournalDirty();
       if (state.cloudEnabled && state.userId) {
         await setDoc(doc(state.db, 'artifacts', state.appId, 'users', state.userId, 'settings', 'general'), state.settings);
       }
@@ -2846,8 +2853,11 @@ if (!apiKey) {
     const DRIVE_FILE_NAME = 'xauusd_multi_journal.json';
     const DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.file';
     const STORAGE_KEY = 'xauusd_multi_journals_v1';
+    const DRIVE_CONNECTED_KEY = 'drive_journal_connected';
+    const JOURNAL_DIRTY_KEY = 'drive_journal_dirty';
 
     let driveAccessToken = null;
+    let driveLoadInProgress = false;
     let driveFileId = localStorage.getItem('drive_journal_file_id') || null;
 
     // Multi-account state: stores separate trade lists per account + setups/playbook/settings
@@ -2867,6 +2877,34 @@ if (!apiKey) {
       journalStore.playbook = state.playbook;
       journalStore.settings = state.settings;
       localStorage.setItem(STORAGE_KEY, JSON.stringify(journalStore));
+    }
+
+    // Auto-load safety: only auto-load after a successful manual Drive load/save
+    // in this browser/app context (connected flag, or a cached Drive file id which
+    // is only ever set after such a success), and never over unsaved local edits.
+    // Dirty is a counter so an edit made during a Drive save is not cleared by it.
+    function markJournalDirty() {
+      try {
+        const n = parseInt(localStorage.getItem(JOURNAL_DIRTY_KEY), 10) || 0;
+        localStorage.setItem(JOURNAL_DIRTY_KEY, String(n + 1));
+      } catch (e) { /* storage unavailable: auto-load guards still apply */ }
+    }
+    function getJournalDirtyMark() {
+      try { return localStorage.getItem(JOURNAL_DIRTY_KEY); } catch (e) { return null; }
+    }
+    function isJournalDirty() {
+      return (parseInt(getJournalDirtyMark(), 10) || 0) > 0;
+    }
+    function clearJournalDirty() {
+      try { localStorage.removeItem(JOURNAL_DIRTY_KEY); } catch (e) {}
+    }
+    function markDriveConnected() {
+      try { localStorage.setItem(DRIVE_CONNECTED_KEY, '1'); } catch (e) {}
+    }
+    function isDriveConnected() {
+      try {
+        return localStorage.getItem(DRIVE_CONNECTED_KEY) === '1' || !!driveFileId;
+      } catch (e) { return !!driveFileId; }
     }
 
     function refreshAccountDropdown() {
@@ -2943,6 +2981,7 @@ if (!apiKey) {
         return;
       }
       journalStore.accounts[clean] = [];
+      markJournalDirty();
       window.switchJournal(clean);
       showToast(`ACCOUNT "${clean}" CREATED`, 'amber');
     };
@@ -2954,6 +2993,7 @@ if (!apiKey) {
       }
       const name = journalStore.activeAccount;
       if (!confirm(`Clear all trades inside "${name}"?`)) return;
+      markJournalDirty();
       journalStore.accounts[name] = [];
       state.trades = [];
       persistStore();
@@ -2965,6 +3005,7 @@ if (!apiKey) {
     window.deleteAllJournals = function() {
       if (!confirm('DELETE ALL trades across ALL accounts in this browser?')) return;
       if (!confirm('Last check: are you sure? This wipes local data until you reload from Drive or CSV.')) return;
+      markJournalDirty();
       Object.keys(journalStore.accounts).forEach((k) => (journalStore.accounts[k] = []));
       state.trades = [];
       localStorage.removeItem(STORAGE_KEY);
@@ -2975,21 +3016,34 @@ if (!apiKey) {
     };
 
     // --- GOOGLE DRIVE AUTH ---
-    function withDriveToken(callback) {
+    // Manual load/save: consent prompt, errors alerted (unchanged behaviour).
+    // Auto-load: silent (prompt:''), every failure routed to onError so it can
+    // fail quietly and keep the local journal. Never auto-saves.
+    function withDriveToken(callback, opts = {}) {
+      const onError = typeof opts.onError === 'function'
+        ? opts.onError
+        : (msg) => alert('Google sign-in failed: ' + msg);
       if (driveAccessToken) return callback();
-      const tokenClient = google.accounts.oauth2.initTokenClient({
-        client_id: DRIVE_CLIENT_ID,
-        scope: DRIVE_SCOPE,
-        callback: (resp) => {
-          if (resp.error) {
-            alert('Google sign-in failed: ' + resp.error);
-            return;
-          }
-          driveAccessToken = resp.access_token;
-          callback();
-        }
-      });
-      tokenClient.requestAccessToken({ prompt: 'consent' });
+      if (typeof google === 'undefined' || !google.accounts || !google.accounts.oauth2) {
+        return onError('google_unavailable');
+      }
+      try {
+        const tokenClient = google.accounts.oauth2.initTokenClient({
+          client_id: DRIVE_CLIENT_ID,
+          scope: DRIVE_SCOPE,
+          callback: (resp) => {
+            if (!resp || resp.error || !resp.access_token) {
+              return onError((resp && resp.error) || 'no_token');
+            }
+            driveAccessToken = resp.access_token;
+            callback();
+          },
+          error_callback: (err) => onError((err && err.type) || 'token_error')
+        });
+        tokenClient.requestAccessToken({ prompt: opts.silent ? '' : 'consent' });
+      } catch (e) {
+        onError(e.message || 'token_error');
+      }
     }
 
     // --- Drive safety helpers (fix: never treat an error/empty duplicate as success) ---
@@ -3069,6 +3123,10 @@ if (!apiKey) {
     }
 
     window.syncToGoogleDrive = function() {
+      if (driveLoadInProgress) {
+        showToast('DRIVE LOAD IN PROGRESS — TRY SAVE AGAIN IN A MOMENT', 'amber');
+        return;
+      }
       if (journalStore.activeAccount !== '__ALL__') {
         journalStore.accounts[journalStore.activeAccount] = state.trades;
       }
@@ -3079,6 +3137,7 @@ if (!apiKey) {
         return;
       }
 
+      const dirtyMarkAtSave = getJournalDirtyMark();
       withDriveToken(async () => {
         const btn = document.getElementById('driveSaveBtn');
         btn.textContent = '⏳ SAVING...';
@@ -3121,6 +3180,8 @@ if (!apiKey) {
             savedId = existingId ? await patchFile(existingId) : await createFile();
           }
           cacheDriveFileId(savedId);
+          markDriveConnected();
+          if (getJournalDirtyMark() === dirtyMarkAtSave) clearJournalDirty();
           btn.textContent = '✅ SAVED!';
           showToast('SAVED TO GOOGLE DRIVE', 'green');
           setTimeout(() => (btn.textContent = '☁️ SAVE TO DRIVE'), 2500);
@@ -3131,7 +3192,37 @@ if (!apiKey) {
       });
     };
 
+    // Only replace local data after a fully validated load (callers guarantee
+    // chosen.store passed isValidJournalStore via fetchDriveStore).
+    function applyLoadedJournal(chosen, preserveActiveAccount = false) {
+      const prevActive = journalStore.activeAccount;
+      journalStore = chosen.store;
+      if (preserveActiveAccount && (prevActive === '__ALL__' || journalStore.accounts[prevActive])) {
+        journalStore.activeAccount = prevActive;
+      }
+      if (journalStore.activeAccount !== '__ALL__' && !journalStore.accounts[journalStore.activeAccount]) journalStore.activeAccount = Object.keys(journalStore.accounts)[0];
+      state.setups = journalStore.setups || [];
+      state.playbook = journalStore.playbook || [];
+      state.settings = journalStore.settings || { beMin: -2, beMax: 2 };
+      updateBeBufferUI();
+      persistStore();
+      cacheDriveFileId(chosen.id);
+      // switchJournal() first copies state.trades back into the active
+      // account, so point state at the loaded trades before calling it;
+      // otherwise a browser with 0 local trades overwrites the load.
+      state.trades = getActiveTrades();
+      window.switchJournal(journalStore.activeAccount || Object.keys(journalStore.accounts)[0]);
+      markDriveConnected();
+      clearJournalDirty();
+      return countJournalTrades(journalStore);
+    }
+
     window.loadFromGoogleDrive = function() {
+      if (driveLoadInProgress) {
+        showToast('DRIVE LOAD ALREADY IN PROGRESS', 'amber');
+        return;
+      }
+      driveLoadInProgress = true;
       withDriveToken(async () => {
         try {
           let chosen = null;
@@ -3155,27 +3246,61 @@ if (!apiKey) {
             alert('No saved journal file found in your Google Drive yet. Click SAVE TO DRIVE first.');
             return;
           }
-          // Only replace local data after a fully validated load.
-          journalStore = chosen.store;
-          if (journalStore.activeAccount !== '__ALL__' && !journalStore.accounts[journalStore.activeAccount]) journalStore.activeAccount = Object.keys(journalStore.accounts)[0];
-          state.setups = journalStore.setups || [];
-          state.playbook = journalStore.playbook || [];
-          state.settings = journalStore.settings || { beMin: -2, beMax: 2 };
-          updateBeBufferUI();
-          persistStore();
-          cacheDriveFileId(chosen.id);
-          // switchJournal() first copies state.trades back into the active
-          // account, so point state at the loaded trades before calling it;
-          // otherwise a browser with 0 local trades overwrites the load.
-          state.trades = getActiveTrades();
-          window.switchJournal(journalStore.activeAccount || Object.keys(journalStore.accounts)[0]);
-          const loadedCount = countJournalTrades(journalStore);
+          const loadedCount = applyLoadedJournal(chosen);
           showToast(`LOADED ${loadedCount} TRADE${loadedCount === 1 ? '' : 'S'} FROM DRIVE`, 'green');
         } catch (e) {
           alert('Drive load error: ' + e.message);
+        } finally {
+          driveLoadInProgress = false;
         }
-      });
+      }, { onError: (msg) => { driveLoadInProgress = false; alert('Google sign-in failed: ' + msg); } });
     };
+
+    // Auto-load on open: silent, read-only, and fail-quiet. Runs only if this
+    // browser/app context already connected to Drive once (no surprise popup
+    // for first-time visitors), skips over unsaved local edits, and never
+    // lets an empty/invalid Drive journal wipe a non-empty local one.
+    function autoLoadFromDriveOnOpen(attempt = 0) {
+      if (driveLoadInProgress) return;
+      if (!isDriveConnected()) return;
+      if (isJournalDirty()) {
+        showToast('LOCAL UNSAVED CHANGES — AUTO-LOAD SKIPPED, SAVE TO DRIVE WHEN READY', 'amber');
+        return;
+      }
+      // GIS script is async; wait briefly for it instead of failing the load.
+      if (!driveAccessToken && (typeof google === 'undefined' || !google.accounts || !google.accounts.oauth2)) {
+        if (attempt < 20) setTimeout(() => autoLoadFromDriveOnOpen(attempt + 1), 250);
+        return;
+      }
+      driveLoadInProgress = true;
+      const failQuiet = () => {
+        driveLoadInProgress = false;
+        showToast('DRIVE AUTO-LOAD FAILED — LOCAL JOURNAL KEPT', 'amber');
+      };
+      withDriveToken(async () => {
+        try {
+          const chosen = await findBestDriveJournal();
+          if (!chosen || chosen.count < 0) return failQuiet();
+          const localCount = countJournalTrades(journalStore);
+          if (chosen.count === 0 && localCount > 0) {
+            driveLoadInProgress = false;
+            showToast('DRIVE JOURNAL EMPTY — LOCAL JOURNAL KEPT', 'amber');
+            return;
+          }
+          // Re-check: an edit made while the load was in flight wins.
+          if (isJournalDirty()) {
+            driveLoadInProgress = false;
+            showToast('LOCAL UNSAVED CHANGES — AUTO-LOAD SKIPPED, SAVE TO DRIVE WHEN READY', 'amber');
+            return;
+          }
+          const loadedCount = applyLoadedJournal(chosen, true);
+          driveLoadInProgress = false;
+          showToast(`✅ UPDATED — ${loadedCount} TRADE${loadedCount === 1 ? '' : 'S'} FROM DRIVE`, 'green');
+        } catch (e) {
+          failQuiet();
+        }
+      }, { silent: true, onError: failQuiet });
+    }
 
     // Boot
     window.addEventListener('DOMContentLoaded', () => {
@@ -3189,6 +3314,7 @@ if (!apiKey) {
       resetTradeForm();
       switchTab('dashboard');
       initStorage();
+      autoLoadFromDriveOnOpen();
     });
   </script>
 </body>
