@@ -423,6 +423,27 @@
           </div>
         </div>
       </div>
+
+      <!-- Daily Summary calendar (filtered trades, like charts above) -->
+      <div class="bg-term-card border border-term-border p-3 rounded-[2px]">
+        <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+          <h3 class="text-[11px] font-mono-num font-bold text-term-amber tracking-wider">DAILY SUMMARY</h3>
+          <div class="flex items-center gap-2">
+            <button type="button" id="dailySummaryPrev" aria-label="Previous month" class="w-8 h-8 border border-term-border bg-term-panel text-neutral-300 hover:text-term-amber hover:border-term-amber rounded-[2px] font-mono-num">&lt;</button>
+            <div id="dailySummaryMonthLabel" class="min-w-[104px] text-center text-sm font-mono-num font-bold text-white">--</div>
+            <button type="button" id="dailySummaryNext" aria-label="Next month" class="w-8 h-8 border border-term-border bg-term-panel text-neutral-300 hover:text-term-amber hover:border-term-amber rounded-[2px] font-mono-num">&gt;</button>
+          </div>
+        </div>
+        <div class="flex items-center justify-center gap-3 mb-3 font-mono-num text-xs">
+          <span class="text-term-muted">PnL: <span id="dailySummaryPnl" class="font-bold text-white">$0.00</span></span>
+          <span class="text-term-borderHi">|</span>
+          <span class="text-term-muted">Days: <span id="dailySummaryDays" class="font-bold text-white">0</span></span>
+        </div>
+        <div class="grid grid-cols-7 gap-1 sm:gap-1.5 mb-1.5 text-center text-[10px] font-mono-num font-bold text-term-muted">
+          <div>S</div><div>M</div><div>T</div><div>W</div><div>T</div><div>F</div><div>S</div>
+        </div>
+        <div id="dailySummaryGrid" class="grid grid-cols-7 gap-1 sm:gap-1.5"></div>
+      </div>
     </section>
 
     <!-- ========================================================== -->
@@ -975,6 +996,8 @@
       activeTab: 'dashboard',
       dashRange: 'all',
       dashSetup: 'ALL',
+      dailySummaryMonth: null, // null = auto (latest trade / current month)
+      dailySummaryDisplayedMonth: null,
       journalSort: { field: 'tradeNumber', asc: false },
       currentDetailTradeId: null,
       // Upload staging (data URLs)
@@ -1500,6 +1523,75 @@
 
       renderAiInsights(trades, wins, losses, avgRealizedR, avgMaxRun, avgWinHold, avgLossHold);
       renderCharts(trades, avgWinHold, avgLossHold);
+      renderDailySummary(trades);
+    }
+
+    // Daily Summary: month calendar over the same filtered trades as the
+    // charts (account + range + setup). Cell P/L rounded like the reference;
+    // month total above the grid is exact.
+    function renderDailySummary(trades) {
+      const dated = trades.filter(t => /^\d{4}-\d{2}-\d{2}$/.test(t.date || ''));
+      let month = state.dailySummaryMonth;
+      if (!month) {
+        const latest = dated.reduce((max, t) => t.date > max ? t.date : max, '');
+        month = latest ? latest.slice(0, 7) : getTodayEstDateStr().slice(0, 7);
+      }
+      state.dailySummaryDisplayedMonth = month;
+      const [year, mon] = month.split('-').map(Number);
+      const byDay = {};
+      dated.forEach(t => {
+        if (!t.date.startsWith(month)) return;
+        const day = Number(t.date.slice(8, 10));
+        if (!byDay[day]) byDay[day] = { count: 0, pnl: 0 };
+        byDay[day].count++;
+        byDay[day].pnl += parseFloat(t.pnl) || 0;
+      });
+      const monthPnl = Object.values(byDay).reduce((a, d) => a + d.pnl, 0);
+      const monthNames = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
+      document.getElementById('dailySummaryMonthLabel').textContent = `${monthNames[mon - 1]} ${year}`;
+      const pnlEl = document.getElementById('dailySummaryPnl');
+      pnlEl.textContent = formatCurrency(monthPnl);
+      pnlEl.className = `font-bold ${monthPnl > 0 ? 'text-term-green' : monthPnl < 0 ? 'text-term-red' : 'text-white'}`;
+      document.getElementById('dailySummaryDays').textContent = Object.keys(byDay).length;
+
+      const firstWeekday = new Date(year, mon - 1, 1).getDay();
+      const daysInMonth = new Date(year, mon, 0).getDate();
+      const todayStr = getTodayEstDateStr();
+      let html = '';
+      for (let i = 0; i < firstWeekday; i++) {
+        html += '<div class="h-20 sm:h-24 bg-term-panel/50 border border-term-border/50 rounded-[2px]"></div>';
+      }
+      for (let day = 1; day <= daysInMonth; day++) {
+        const dateStr = `${month}-${String(day).padStart(2, '0')}`;
+        const agg = byDay[day];
+        const isToday = dateStr === todayStr;
+        if (!agg) {
+          html += `<div class="h-20 sm:h-24 p-1.5 bg-term-panel border ${isToday ? 'border-term-amber' : 'border-term-border'} rounded-[2px]">
+            <div class="text-xs sm:text-sm font-mono-num ${isToday ? 'text-term-amber font-bold' : 'text-neutral-600'}">${day}</div>
+          </div>`;
+        } else {
+          const tone = agg.pnl > 0 ? 'border-term-green/60 bg-term-greenDim/40 text-term-green'
+            : agg.pnl < 0 ? 'border-term-red/60 bg-term-redDim/40 text-term-red'
+            : 'border-term-borderHi bg-term-elevated text-neutral-300';
+          const compact = `${agg.pnl < 0 ? '-' : agg.pnl > 0 ? '+' : ''}$${Math.round(Math.abs(agg.pnl))}`;
+          html += `<div title="${dateStr} · ${agg.count} trade${agg.count === 1 ? '' : 's'} · ${formatCurrency(agg.pnl)}" class="h-20 sm:h-24 p-1.5 border rounded-[2px] flex flex-col ${tone}">
+            <div class="text-xs sm:text-sm font-mono-num font-bold ${isToday ? 'text-term-amber' : 'text-white'}">${day}</div>
+            <div class="mt-auto text-center font-mono-num">
+              <div class="text-[10px] sm:text-[11px] text-neutral-300">${agg.count} &#8646;</div>
+              <div class="text-[11px] sm:text-sm font-bold">${compact}</div>
+            </div>
+          </div>`;
+        }
+      }
+      document.getElementById('dailySummaryGrid').innerHTML = html;
+    }
+
+    function shiftDailySummaryMonth(delta) {
+      const base = state.dailySummaryDisplayedMonth || getTodayEstDateStr().slice(0, 7);
+      const [y, m] = base.split('-').map(Number);
+      const d = new Date(y, m - 1 + delta, 1);
+      state.dailySummaryMonth = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+      renderDailySummary(getFilteredDashboardTrades());
     }
 
     function renderAiInsights(trades, wins, losses, avgRealizedR, avgMaxRun, avgWinHold, avgLossHold) {
@@ -1974,6 +2066,8 @@
       state.dashSetup = e.target.value;
       renderDashboard();
     });
+    document.getElementById('dailySummaryPrev').addEventListener('click', () => shiftDailySummaryMonth(-1));
+    document.getElementById('dailySummaryNext').addEventListener('click', () => shiftDailySummaryMonth(1));
 
     // =========================================================================
     // 6. TRADE JOURNAL, SORTING, CSV IMPORT/EXPORT & DETAIL MODAL
