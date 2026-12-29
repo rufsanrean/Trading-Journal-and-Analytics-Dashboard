@@ -704,6 +704,23 @@
               </div>
 
               <div class="sm:col-span-2">
+                <label class="block text-[10px] font-mono-num text-term-muted mb-1">MISTAKE TAG</label>
+                <select id="formMistakeTag" class="term-input w-full px-2.5 py-2 text-xs font-mono-num">
+                  <option value="">-- Select or Leave Blank --</option>
+                  <option value="None">None</option>
+                  <option value="No setup">No setup</option>
+                  <option value="Chased">Chased</option>
+                  <option value="Oversized">Oversized</option>
+                  <option value="Moved SL">Moved SL</option>
+                  <option value="Early exit">Early exit</option>
+                  <option value="Revenge">Revenge</option>
+                  <option value="News">News</option>
+                  <option value="SS (Single Sweep)">SS (Single Sweep)</option>
+                  <option value="DS (Double Sweep)">DS (Double Sweep)</option>
+                </select>
+              </div>
+
+              <div class="sm:col-span-2">
                 <label class="block text-[10px] font-mono-num text-term-muted mb-1">TRADE THOUGHTS & NOTES</label>
                 <textarea id="formThoughts" rows="4" placeholder="Why did you take this trade? Emotions, execution quality, mistakes, lessons..." class="term-input w-full px-2.5 py-2 text-xs font-sans"></textarea>
               </div>
@@ -840,6 +857,7 @@
             <div class="flex items-center justify-between gap-3"><span class="text-[10px] text-term-muted">OPEN TIME</span><span id="detailOpenTime" class="font-bold text-white">--</span></div>
             <div class="flex items-center justify-between gap-3"><span class="text-[10px] text-term-muted">CLOSE TIME</span><span id="detailCloseTime" class="font-bold text-white">--</span></div>
             <div class="flex items-center justify-between gap-3"><span class="text-[10px] text-term-muted">TIMEFRAME</span><span id="detailTimeframe" class="font-bold text-term-amber">--</span></div>
+            <div class="flex items-center justify-between gap-3"><span class="text-[10px] text-term-muted">MISTAKE TAG</span><span id="detailMistakeTag" class="font-bold text-white">--</span></div>
           </div>
         </div>
 
@@ -2101,6 +2119,7 @@
       document.getElementById('detailOpenTime').textContent = t.openTime || '--';
       document.getElementById('detailCloseTime').textContent = t.closeTime || '--';
       document.getElementById('detailTimeframe').textContent = deriveTimeframe(t.openTime) || t.timeframe || '--';
+      document.getElementById('detailMistakeTag').textContent = t.mistakeTag || '--';
       document.getElementById('detailTradeDetails').classList.add('hidden');
       document.getElementById('detailTradeDetailsBtn').setAttribute('aria-expanded', 'false');
       document.getElementById('detailThoughts').textContent = t.thoughts || 'No notes recorded for this trade.';
@@ -2305,6 +2324,7 @@
       document.getElementById('formCloseTime').value = t.closeTime || '';
       updateFormTimeframe();
       document.getElementById('formSetup').value = t.setup || '';
+      document.getElementById('formMistakeTag').value = t.mistakeTag || '';
       document.getElementById('formThoughts').value = t.thoughts || '';
       if (t.chartImg) {
         state.chartImgDataUrl = t.chartImg;
@@ -2387,6 +2407,7 @@
         closeTime: document.getElementById('formCloseTime').value,
         timeframe: deriveTimeframe(document.getElementById('formOpenTime').value),
         setup: document.getElementById('formSetup').value,
+        mistakeTag: document.getElementById('formMistakeTag').value,
         thoughts: document.getElementById('formThoughts').value.trim(),
         chartImg: state.chartImgDataUrl || ''
       };
